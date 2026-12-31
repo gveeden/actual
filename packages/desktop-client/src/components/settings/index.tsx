@@ -51,6 +51,7 @@ import { SidebarSettings } from './SidebarSettings';
 import { StorageBackendToggle } from './StorageBackendToggle';
 import { SyncSettings } from './SyncSettings';
 import { ThemeSettings } from './Themes';
+import { TrueLayerSettings } from './TrueLayer';
 
 function About() {
   const { t } = useTranslation();
@@ -302,6 +303,7 @@ export function GeneralSettings() {
       <SettingsGroup title={t('Budget')}>
         <BudgetTypeSettings />
       </SettingsGroup>
+      <TrueLayerSettings />
       {(serverURL || appLockStatus) && (
         <SettingsGroup title={t('Security')}>
           {appLockStatus && (

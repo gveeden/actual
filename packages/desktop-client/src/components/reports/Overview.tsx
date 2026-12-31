@@ -60,9 +60,11 @@ import { BalanceForecastCard } from './reports/BalanceForecastCard';
 import { BudgetAnalysisCard } from './reports/BudgetAnalysisCard';
 import { CalendarCard } from './reports/CalendarCard';
 import { CashFlowCard } from './reports/CashFlowCard';
+import { ComparisonCard } from './reports/ComparisonCard';
 import { CrossoverCard } from './reports/CrossoverCard';
 import { CustomReportListCards } from './reports/CustomReportListCards';
 import { FormulaCard } from './reports/FormulaCard';
+import { FutureMoneyCard } from './reports/FutureMoneyCard';
 import { MarkdownCard } from './reports/MarkdownCard';
 import { MissingReportCard } from './reports/MissingReportCard';
 import { MonteCarloCard } from './reports/monte-carlo/MonteCarloCard';
@@ -682,6 +684,14 @@ export function Overview({ dashboard }: OverviewProps) {
                               text: t('Sankey card'),
                             },
                             {
+                              name: 'future-money-card' as const,
+                              text: t('Future money'),
+                            },
+                            {
+                              name: 'comparison-card' as const,
+                              text: t('Comparison card'),
+                            },
+                            {
                               name: 'custom-report' as const,
                               text: t('New custom report'),
                             },
@@ -967,6 +977,24 @@ export function Overview({ dashboard }: OverviewProps) {
                           />
                         ) : widget.type === 'monte-carlo-card' ? (
                           <MonteCarloCard
+                            widgetId={item.i}
+                            isEditing={isEditing}
+                            meta={widget.meta}
+                            onMetaChange={newMeta =>
+                              onMetaChange(item, newMeta)
+                            }
+                          />
+                        ) : widget.type === 'future-money-card' ? (
+                          <FutureMoneyCard
+                            widgetId={item.i}
+                            isEditing={isEditing}
+                            meta={widget.meta}
+                            onMetaChange={newMeta =>
+                              onMetaChange(item, newMeta)
+                            }
+                          />
+                        ) : widget.type === 'comparison-card' ? (
+                          <ComparisonCard
                             widgetId={item.i}
                             isEditing={isEditing}
                             meta={widget.meta}

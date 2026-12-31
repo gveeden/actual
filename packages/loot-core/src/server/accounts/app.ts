@@ -37,12 +37,22 @@ import type {
   SyncServerGoCardlessAccount,
   SyncServerPluggyAiAccount,
   SyncServerSimpleFinAccount,
+  SyncServerTrueLayerAccount,
   TransactionEntity,
 } from '#types/models';
 
 import * as link from './link';
 import { getStartingBalancePayee } from './payees';
 import * as bankSync from './sync';
+import {
+  addConnection,
+  getConnections,
+  getMe,
+  getPrefSuffix,
+  listAccounts,
+  listCards,
+  removeConnection,
+} from './truelayer';
 
 // Shared base type for link account parameters
 type LinkAccountBaseParams = {
@@ -90,6 +100,14 @@ export type AccountHandlers = {
   'simplefin-batch-sync': typeof simpleFinBatchSync;
   'transactions-import': typeof importTransactions;
   'account-unlink': typeof unlinkAccount;
+  'truelayer-complete-auth': typeof trueLayerCompleteAuth;
+  'truelayer-status': typeof trueLayerStatus;
+  'truelayer-auth-status': typeof trueLayerAuthStatus;
+  'truelayer-accounts': typeof trueLayerAccounts;
+  'truelayer-accounts-link': typeof linkTrueLayerAccount;
+  'truelayer-batch-sync': typeof trueLayerBatchSync;
+  'truelayer-disconnect': typeof trueLayerDisconnect;
+  'truelayer-get-connections': typeof trueLayerGetConnections;
 };
 
 async function updateAccount({
@@ -1902,6 +1920,403 @@ async function unlinkAccount({ id }: { id: AccountEntity['id'] }) {
   return 'ok';
 }
 
+async function linkTrueLayerAccount({
+  account,
+  upgradingId,
+  offBudget = false,
+  startingDate,
+  startingBalance,
+}: LinkAccountBaseParams & {
+  account: SyncServerTrueLayerAccount;
+}) {
+  let id: AccountEntity['id'];
+  const institution =
+    typeof account.institution === 'string'
+      ? { name: account.institution, id: 'legacy' }
+      : {
+          name: account.institution.name,
+          id: account.institution.id || 'legacy',
+        };
+  const bank = await link.findOrCreateBank(
+    { name: institution.name },
+    institution.id,
+  );
+
+  if (upgradingId) {
+    const accRow = await db.first<db.DbAccount>(
+      'SELECT * FROM accounts WHERE id = ?',
+      [upgradingId],
+    );
+    if (!accRow) {
+      throw new Error(`Account with ID ${upgradingId} not found.`);
+    }
+    id = accRow.id;
+    await db.update('accounts', {
+      id,
+      account_id: account.account_id,
+      bank: bank.id,
+      account_sync_source: 'trueLayer',
+    });
+  } else {
+    id = uuidv4();
+    await db.insertWithUUID('accounts', {
+      id,
+      account_id: account.account_id,
+      mask: account.mask,
+      name: account.name,
+      official_name: account.official_name,
+      bank: bank.id,
+      offbudget: offBudget ? 1 : 0,
+      account_sync_source: 'trueLayer',
+    });
+    await db.insertPayee({
+      name: '',
+      transfer_acct: id,
+    });
+  }
+
+  await handleSyncResponse(
+    await bankSync.syncAccount(
+      undefined,
+      undefined,
+      id,
+      account.account_id,
+      bank.bank_id,
+      startingDate,
+      startingBalance,
+    ),
+    id,
+  );
+  connection.send('sync-event', {
+    type: 'success',
+    tables: ['transactions'],
+  });
+  return 'ok';
+}
+
+async function trueLayerCompleteAuth({
+  code,
+  redirectUri,
+}: {
+  code: string;
+  redirectUri: string;
+}): Promise<{ error?: { message: string } }> {
+  logger.info('Starting TrueLayer token exchange...', { redirectUri });
+  const clientIdRow = await db.first<{ value: string }>(
+    "SELECT value FROM preferences WHERE id = 'truelayer-client-id'",
+  );
+  const clientSecretRow = await db.first<{ value: string }>(
+    "SELECT value FROM preferences WHERE id = 'truelayer-client-secret'",
+  );
+  const clientId = clientIdRow?.value;
+  const clientSecret = clientSecretRow?.value;
+
+  if (!clientId || !clientSecret) {
+    logger.error('TrueLayer credentials missing in DB');
+    return { error: { message: 'TrueLayer credentials not configured.' } };
+  }
+
+  try {
+    const server = getServer();
+    if (!server) {
+      throw new Error('Server not configured');
+    }
+
+    const data = (await post(server.TRUELAYER_SERVER + '/exchange', {
+      code,
+      redirectUri,
+      clientId,
+      clientSecret,
+    })) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+
+    if (!data?.access_token) {
+      throw new Error('Failed to exchange TrueLayer tokens');
+    }
+
+    const { access_token, refresh_token, expires_in = 3600 } = data;
+    const expiresAt = Date.now() + expires_in * 1000;
+
+    const meRes = (await post(server.TRUELAYER_SERVER + '/proxy', {
+      url: 'https://api.truelayer.com/data/v1/me',
+      method: 'GET',
+      token: access_token,
+    })) as { results?: Array<{ credentials_id: string }> };
+
+    if (!meRes?.results?.[0]) {
+      throw new Error('Failed to fetch TrueLayer identity');
+    }
+
+    const connectionId = meRes.results[0].credentials_id;
+    const suffix = getPrefSuffix(connectionId);
+
+    await db.update('preferences', {
+      id: `truelayer-access-token${suffix}`,
+      value: access_token,
+    });
+    if (refresh_token) {
+      await db.update('preferences', {
+        id: `truelayer-refresh-token${suffix}`,
+        value: refresh_token,
+      });
+    }
+    await db.update('preferences', {
+      id: `truelayer-expires-at${suffix}`,
+      value: expiresAt.toString(),
+    });
+    await addConnection(connectionId);
+
+    logger.info(`TrueLayer tokens saved successfully for ${connectionId}`);
+    return {};
+  } catch (err) {
+    logger.error('TrueLayer auth exchange failed:', err);
+    return {
+      error: { message: err instanceof Error ? err.message : String(err) },
+    };
+  }
+}
+
+async function trueLayerStatus(): Promise<'connected' | 'not-connected'> {
+  const clientId = await db.first<{ value: string }>(
+    "SELECT value FROM preferences WHERE id = 'truelayer-client-id'",
+  );
+  const clientSecret = await db.first<{ value: string }>(
+    "SELECT value FROM preferences WHERE id = 'truelayer-client-secret'",
+  );
+  return clientId?.value && clientSecret?.value ? 'connected' : 'not-connected';
+}
+
+async function trueLayerAuthStatus(): Promise<
+  'authenticated' | 'not-authenticated'
+> {
+  return (await getConnections()).length > 0
+    ? 'authenticated'
+    : 'not-authenticated';
+}
+
+async function trueLayerAccounts(): Promise<
+  SyncServerTrueLayerAccount[] | { error: { message: string; code: string } }
+> {
+  try {
+    const connections = await getConnections();
+    const allAccounts: SyncServerTrueLayerAccount[] = [];
+    const existingAccounts = await db.getAccounts();
+    const linkedTrueLayerAccountIds = new Set(
+      existingAccounts
+        .filter(a => a.account_sync_source === 'trueLayer')
+        .map(a => a.account_id),
+    );
+
+    for (const connectionId of connections) {
+      try {
+        const [accounts, cards] = await Promise.all([
+          listAccounts(connectionId).catch(err => {
+            logger.warn(
+              `Could not fetch accounts for connection ${connectionId}:`,
+              err,
+            );
+            return [];
+          }),
+          listCards(connectionId).catch(err => {
+            logger.warn(
+              `Could not fetch cards for connection ${connectionId}:`,
+              err,
+            );
+            return [];
+          }),
+        ]);
+
+        const mappedAccounts: SyncServerTrueLayerAccount[] = accounts
+          .filter(a => !linkedTrueLayerAccountIds.has(`account:${a.account_id}`))
+          .map(a => ({
+            account_id: `account:${a.account_id}`,
+            name: a.display_name,
+            official_name: a.display_name,
+            mask: a.account_number.number || '',
+            institution: {
+              id: connectionId,
+              name: a.provider.provider_id,
+            },
+          }));
+
+        const mappedCards: SyncServerTrueLayerAccount[] = cards
+          .filter(c => !linkedTrueLayerAccountIds.has(`card:${c.account_id}`))
+          .map(c => ({
+            account_id: `card:${c.account_id}`,
+            name: c.display_name,
+            official_name: c.display_name,
+            mask: c.partial_card_number,
+            institution: {
+              id: connectionId,
+              name: c.provider.provider_id,
+            },
+          }));
+
+        allAccounts.push(...mappedAccounts, ...mappedCards);
+      } catch (err) {
+        logger.error(
+          `Unexpected error processing connection ${connectionId}:`,
+          err,
+        );
+      }
+    }
+
+    return allAccounts;
+  } catch (err) {
+    if (err instanceof Error && err.message === 'No access token') {
+      return { error: { message: 'No access token', code: 'no-token' } };
+    }
+    throw err;
+  }
+}
+
+async function trueLayerBatchSync({
+  ids = [],
+}: {
+  ids?: Array<AccountEntity['id']>;
+}) {
+  const accounts = db.runQuery<db.DbAccount & { bankId: string }>(
+    `SELECT a.*, b.bank_id as bankId FROM accounts a
+     LEFT JOIN banks b ON a.bank = b.id
+     WHERE
+      a.tombstone = 0
+      AND a.closed = 0
+      AND a.account_sync_source = 'trueLayer'
+      ${ids.length ? `AND a.id IN (${ids.map(() => '?').join(', ')})` : ''}
+     ORDER BY a.offbudget, a.sort_order`,
+    ids.length ? ids : [],
+    true,
+  );
+
+  const retVal: Array<{
+    accountId: AccountEntity['id'];
+    res: {
+      errors: SyncError[];
+      newTransactions: Array<TransactionEntity['id']>;
+      matchedTransactions: Array<TransactionEntity['id']>;
+      updatedAccounts: Array<AccountEntity['id']>;
+    };
+  }> = [];
+
+  logger.group('Bank Sync operation for all TrueLayer accounts');
+
+  try {
+    const syncResponses = await bankSync.trueLayerBatchSync(
+      accounts.map(a => ({
+        id: a.id,
+        account_id: a.account_id || null,
+      })),
+    );
+
+    for (const syncResponse of syncResponses) {
+      const account = accounts.find(a => a.id === syncResponse.accountId);
+      if (!account) {
+        logger.error(
+          `Invalid account ID found in response: ${syncResponse.accountId}.`,
+        );
+        continue;
+      }
+
+      const errors: SyncError[] = [];
+      const newTransactions: Array<TransactionEntity['id']> = [];
+      const matchedTransactions: Array<TransactionEntity['id']> = [];
+      const updatedAccounts: Array<AccountEntity['id']> = [];
+
+      if ('error_code' in syncResponse.res && syncResponse.res.error_code) {
+        const bankSyncError = {
+          type: 'BankSyncError',
+          reason: 'Failed syncing account "' + account.name + '."',
+          category: syncResponse.res.error_type,
+          code: syncResponse.res.error_code,
+        } as BankSyncError;
+        await persistBankSyncError(account.id, bankSyncError);
+        errors.push(handleSyncError(bankSyncError, account));
+      } else if (syncResponse.res) {
+        const syncResponseData = await handleSyncResponse(
+          syncResponse.res as bankSync.ReconcileTransactionsResult,
+          account.id,
+        );
+        newTransactions.push(...syncResponseData.newTransactions);
+        matchedTransactions.push(...syncResponseData.matchedTransactions);
+        updatedAccounts.push(...syncResponseData.updatedAccounts);
+      } else {
+        const emptyResponseError = new Error(
+          'Failed syncing account "' + account.name + '": empty response',
+        );
+        await persistBankSyncError(account.id, emptyResponseError);
+        errors.push(handleSyncError(emptyResponseError, account));
+      }
+
+      retVal.push({
+        accountId: syncResponse.accountId,
+        res: { errors, newTransactions, matchedTransactions, updatedAccounts },
+      });
+    }
+  } catch (err) {
+    const error = err as Error;
+    logger.error('Failed syncing TrueLayer accounts:', error);
+    captureException(error);
+  } finally {
+    logger.groupEnd();
+  }
+
+  if (
+    retVal.some(
+      v =>
+        v.res.updatedAccounts.length > 0 ||
+        v.res.matchedTransactions.length > 0,
+    )
+  ) {
+    connection.send('sync-event', {
+      type: 'success',
+      tables: ['transactions', 'accounts'],
+    });
+  }
+
+  return retVal;
+}
+
+async function trueLayerDisconnect({
+  connectionId,
+}: {
+  connectionId: string;
+}): Promise<'ok'> {
+  if (connectionId === 'all') {
+    const connections = await getConnections();
+    for (const id of connections) {
+      await removeConnection(id);
+    }
+    await removeConnection('legacy');
+    return 'ok';
+  }
+  await removeConnection(connectionId);
+  return 'ok';
+}
+
+async function trueLayerGetConnections(): Promise<
+  Array<{ id: string; providerId: string; fullName: string }>
+> {
+  const connections = await getConnections();
+  const results: Array<{ id: string; providerId: string; fullName: string }> =
+    [];
+  for (const id of connections) {
+    try {
+      const me = await getMe(id).catch(() => null);
+      results.push({
+        id,
+        providerId: me?.provider?.provider_id || 'Unknown',
+        fullName: me?.provider?.display_name || 'Legacy',
+      });
+    } catch {
+      results.push({ id, providerId: 'Error', fullName: 'Error' });
+    }
+  }
+  return results;
+}
+
 export const app = createApp<AccountHandlers>();
 
 app.method('account-update', mutator(undoable(updateAccount)));
@@ -1941,3 +2356,11 @@ app.method('accounts-bank-sync', accountsBankSync);
 app.method('simplefin-batch-sync', simpleFinBatchSync);
 app.method('transactions-import', mutator(undoable(importTransactions)));
 app.method('account-unlink', mutator(unlinkAccount));
+app.method('truelayer-complete-auth', trueLayerCompleteAuth);
+app.method('truelayer-status', trueLayerStatus);
+app.method('truelayer-auth-status', trueLayerAuthStatus);
+app.method('truelayer-accounts', trueLayerAccounts);
+app.method('truelayer-accounts-link', linkTrueLayerAccount);
+app.method('truelayer-batch-sync', trueLayerBatchSync);
+app.method('truelayer-disconnect', trueLayerDisconnect);
+app.method('truelayer-get-connections', trueLayerGetConnections);

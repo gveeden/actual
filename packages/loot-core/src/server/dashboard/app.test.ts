@@ -32,6 +32,8 @@ const ALL_WIDGET_TYPES = allWidgetTypes(
   'balance-forecast-card',
   'age-of-money-card',
   'monte-carlo-card',
+  'future-money-card',
+  'comparison-card',
 );
 
 describe('isWidgetType', () => {

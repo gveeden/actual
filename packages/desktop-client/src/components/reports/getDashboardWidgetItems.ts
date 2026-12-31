@@ -22,9 +22,11 @@ type DashboardWidgetMenuName =
   | 'budget-analysis-card'
   | 'calendar-card'
   | 'cash-flow-card'
+  | 'comparison-card'
   | 'crossover-card'
   | 'custom-report'
   | 'formula-card'
+  | 'future-money-card'
   | 'markdown-card'
   | 'net-worth-card'
   | 'spending-card'
@@ -73,6 +75,14 @@ export function getDashboardWidgetItems({
     {
       name: 'calendar-card',
       text: t('Calendar card'),
+    },
+    {
+      name: 'future-money-card',
+      text: t('Future money'),
+    },
+    {
+      name: 'comparison-card',
+      text: t('Comparison card'),
     },
     {
       name: 'custom-report',

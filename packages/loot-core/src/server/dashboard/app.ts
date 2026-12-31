@@ -48,6 +48,8 @@ export function isWidgetType(
     'balance-forecast-card',
     'age-of-money-card',
     'monte-carlo-card',
+    'future-money-card',
+    'comparison-card',
   ].includes(type);
 }
 

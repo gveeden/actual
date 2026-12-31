@@ -11,6 +11,7 @@ import type {
   SyncServerGoCardlessAccount,
   SyncServerPluggyAiAccount,
   SyncServerSimpleFinAccount,
+  SyncServerTrueLayerAccount,
   TransactionEntity,
 } from '@actual-app/core/types/models';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -599,6 +600,52 @@ export function useLinkAccountEnableBankingMutation() {
   });
 }
 
+type LinkAccountTrueLayerPayload = {
+  account: SyncServerTrueLayerAccount;
+  upgradingId?: AccountEntity['id'] | undefined;
+  offBudget?: boolean | undefined;
+  startingDate?: string | undefined;
+  startingBalance?: number | undefined;
+};
+
+export function useLinkAccountTrueLayerMutation() {
+  const queryClient = useQueryClient();
+  const dispatch = useDispatch();
+  const { t } = useTranslation();
+
+  return useMutation({
+    mutationFn: async ({
+      account,
+      upgradingId,
+      offBudget,
+      startingDate,
+      startingBalance,
+    }: LinkAccountTrueLayerPayload) => {
+      await send('truelayer-accounts-link', {
+        account,
+        upgradingId,
+        offBudget,
+        startingDate,
+        startingBalance,
+      });
+    },
+    onSuccess: () => {
+      invalidateQueries(queryClient);
+      invalidateQueries(queryClient, payeeQueries.lists());
+    },
+    onError: error => {
+      console.error('Error linking account to TrueLayer:', error);
+      dispatchErrorNotification(
+        dispatch,
+        t(
+          'There was an error linking the account to TrueLayer. Please try again.',
+        ),
+        error,
+      );
+    },
+  });
+}
+
 type SyncAccountsPayload = {
   id?: AccountEntity['id'] | undefined;
 };
@@ -656,83 +703,121 @@ export function useSyncAccountsMutation() {
 
       dispatch(setAccountsSyncing({ ids: accountIdsToSync }));
 
-      const simpleFinAccounts = accounts.filter(
-        a =>
-          a.account_sync_source === 'simpleFin' &&
-          accountIdsToSync.includes(a.id),
-      );
+      try {
+        const simpleFinAccounts = accounts.filter(
+          a =>
+            a.account_sync_source === 'simpleFin' &&
+            accountIdsToSync.includes(a.id),
+        );
 
-      let isSyncSuccess = false;
-      const newTransactions: Array<TransactionEntity['id']> = [];
-      const matchedTransactions: Array<TransactionEntity['id']> = [];
-      const updatedAccounts: Array<AccountEntity['id']> = [];
+        let isSyncSuccess = false;
+        const newTransactions: Array<TransactionEntity['id']> = [];
+        const matchedTransactions: Array<TransactionEntity['id']> = [];
+        const updatedAccounts: Array<AccountEntity['id']> = [];
 
-      if (simpleFinAccounts.length > 0) {
-        console.log('Using SimpleFin batch sync');
+        if (simpleFinAccounts.length > 0) {
+          console.log('Using SimpleFin batch sync');
 
-        const res = await send('simplefin-batch-sync', {
-          ids: simpleFinAccounts.map(a => a.id),
-        });
+          const res = await send('simplefin-batch-sync', {
+            ids: simpleFinAccounts.map(a => a.id),
+          });
 
-        for (const account of res) {
+          for (const account of res) {
+            const success = handleSyncResponse(
+              account.accountId,
+              account.res,
+              dispatch,
+              queryClient,
+              newTransactions,
+              matchedTransactions,
+              updatedAccounts,
+            );
+            if (success) isSyncSuccess = true;
+          }
+
+          accountIdsToSync = accountIdsToSync.filter(
+            id => !simpleFinAccounts.find(sfa => sfa.id === id),
+          );
+
+          dispatch(setAccountsSyncing({ ids: accountIdsToSync }));
+        }
+
+        const trueLayerAccounts = accounts.filter(
+          a =>
+            a.account_sync_source === 'trueLayer' &&
+            accountIdsToSync.includes(a.id),
+        );
+
+        if (trueLayerAccounts.length > 0) {
+          console.log('Using TrueLayer batch sync');
+
+          const res = await send('truelayer-batch-sync', {
+            ids: trueLayerAccounts.map(a => a.id),
+          });
+
+          for (const account of res) {
+            const success = handleSyncResponse(
+              account.accountId,
+              account.res,
+              dispatch,
+              queryClient,
+              newTransactions,
+              matchedTransactions,
+              updatedAccounts,
+            );
+            if (success) isSyncSuccess = true;
+          }
+
+          accountIdsToSync = accountIdsToSync.filter(
+            id => !trueLayerAccounts.find(tla => tla.id === id),
+          );
+
+          dispatch(setAccountsSyncing({ ids: accountIdsToSync }));
+        }
+
+        // Loop through the accounts and perform sync operation.. one by one
+        for (let idx = 0; idx < accountIdsToSync.length; idx++) {
+          const accountId = accountIdsToSync[idx];
+
+          // Perform sync operation
+          const res = await send('accounts-bank-sync', {
+            ids: [accountId],
+          });
+
           const success = handleSyncResponse(
-            account.accountId,
-            account.res,
+            accountId,
+            res,
             dispatch,
             queryClient,
             newTransactions,
             matchedTransactions,
             updatedAccounts,
           );
+
           if (success) isSyncSuccess = true;
+
+          // Dispatch the ids for the accounts that are yet to be synced
+          dispatch(
+            setAccountsSyncing({ ids: accountIdsToSync.slice(idx + 1) }),
+          );
         }
 
-        accountIdsToSync = accountIdsToSync.filter(
-          id => !simpleFinAccounts.find(sfa => sfa.id === id),
+        // Set new transactions
+        dispatch(
+          setNewTransactions({
+            newTransactions,
+            matchedTransactions,
+          }),
         );
 
-        dispatch(setAccountsSyncing({ ids: accountIdsToSync }));
+        dispatch(markUpdatedAccounts({ ids: updatedAccounts }));
+
+        return isSyncSuccess;
+      } finally {
+        // Always reset the sync state back to empty so a rejected request
+        // cannot permanently block subsequent bank sync attempts.
+        dispatch(setAccountsSyncing({ ids: [] }));
       }
-
-      // Loop through the accounts and perform sync operation.. one by one
-      for (let idx = 0; idx < accountIdsToSync.length; idx++) {
-        const accountId = accountIdsToSync[idx];
-
-        // Perform sync operation
-        const res = await send('accounts-bank-sync', {
-          ids: [accountId],
-        });
-
-        const success = handleSyncResponse(
-          accountId,
-          res,
-          dispatch,
-          queryClient,
-          newTransactions,
-          matchedTransactions,
-          updatedAccounts,
-        );
-
-        if (success) isSyncSuccess = true;
-
-        // Dispatch the ids for the accounts that are yet to be synced
-        dispatch(setAccountsSyncing({ ids: accountIdsToSync.slice(idx + 1) }));
-      }
-
-      // Set new transactions
-      dispatch(
-        setNewTransactions({
-          newTransactions,
-          matchedTransactions,
-        }),
-      );
-
-      dispatch(markUpdatedAccounts({ ids: updatedAccounts }));
-
-      // Reset the sync state back to empty (fallback in case something breaks
-      // in the logic above)
-      dispatch(setAccountsSyncing({ ids: [] }));
-      return isSyncSuccess;
     },
     onSuccess: () => invalidateQueries(queryClient),
     onError: error => {

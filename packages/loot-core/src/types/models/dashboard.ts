@@ -411,7 +411,9 @@ type SpecializedWidget =
   | FormulaWidget
   | SankeyWidget
   | AgeOfMoneyWidget
-  | BalanceForecastWidget;
+  | BalanceForecastWidget
+  | FutureMoneyWidget
+  | ComparisonWidget;
 export type DashboardWidgetEntity = SpecializedWidget | CustomReportWidget;
 export type NewDashboardWidgetEntity = Omit<
   DashboardWidgetEntity,
@@ -539,5 +541,34 @@ export type BalanceForecastWidget = AbstractWidget<
     series?: ForecastSeries[];
     // Opt-in rolling duration for schedules; absent means the saved timeFrame applies.
     monthsFromToday?: number;
+  } | null
+>;
+
+export type FutureMoneyWidget = AbstractWidget<
+  'future-money-card',
+  {
+    name?: string;
+    projectionMonths?: number;
+    averagingPeriod?: number;
+    accountIds?: string[];
+    conditions?: RuleConditionEntity[];
+    conditionsOp?: 'and' | 'or';
+    timeFrame?: TimeFrame;
+    excludePartialMonths?: boolean;
+    useManualIncome?: boolean;
+    manualIncomeOverrides?: Record<number, number>;
+    incomeCategoryIds?: string[];
+    expenseCategoryIds?: string[];
+  } | null
+>;
+
+export type ComparisonWidget = AbstractWidget<
+  'comparison-card',
+  {
+    name?: string;
+    metric?: 'net_worth' | 'spending';
+    conditions?: RuleConditionEntity[];
+    conditionsOp?: 'and' | 'or';
+    timeFrame?: TimeFrame;
   } | null
 >;

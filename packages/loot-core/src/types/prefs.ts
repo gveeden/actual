@@ -64,7 +64,16 @@ export type SyncedPrefs = Partial<
     | `flip-amount-${string}-${'csv' | 'qif'}`
     | `flags.${FeatureFlag}`
     | `learn-categories`
-    | `show-hidden-tags`,
+    | `show-hidden-tags`
+    | 'truelayer-client-id'
+    | 'truelayer-client-secret'
+    | 'truelayer-all-connections'
+    | 'truelayer-access-token'
+    | 'truelayer-refresh-token'
+    | 'truelayer-expires-at'
+    | `truelayer-access-token-${string}`
+    | `truelayer-refresh-token-${string}`
+    | `truelayer-expires-at-${string}`,
     string
   >
 >;

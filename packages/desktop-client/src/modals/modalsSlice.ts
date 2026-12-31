@@ -180,6 +180,13 @@ export type Modal =
       };
     }
   | {
+      name: 'truelayer-external-msg';
+      options: {
+        onSuccess?: () => void;
+        onClose?: () => void;
+      };
+    }
+  | {
       name: 'enablebanking-external-msg';
       options: {
         onMoveExternal: (arg: {

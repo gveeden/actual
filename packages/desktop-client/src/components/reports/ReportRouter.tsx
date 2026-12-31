@@ -10,9 +10,11 @@ import { BalanceForecast } from './reports/BalanceForecast';
 import { BudgetAnalysis } from './reports/BudgetAnalysis';
 import { Calendar } from './reports/Calendar';
 import { CashFlow } from './reports/CashFlow';
+import { Comparison } from './reports/Comparison';
 import { Crossover } from './reports/Crossover';
 import { CustomReport } from './reports/CustomReport';
 import { Formula } from './reports/Formula';
+import { FutureMoney } from './reports/FutureMoney';
 import { MonteCarlo } from './reports/monte-carlo/MonteCarlo';
 import { NetWorth } from './reports/NetWorth';
 import { Sankey } from './reports/Sankey';
@@ -253,6 +255,38 @@ export function ReportRouter() {
         element={
           <ReportBoundary>
             <Sankey />
+          </ReportBoundary>
+        }
+      />
+      <Route
+        path="/future-money"
+        element={
+          <ReportBoundary>
+            <FutureMoney />
+          </ReportBoundary>
+        }
+      />
+      <Route
+        path="/future-money/:id"
+        element={
+          <ReportBoundary>
+            <FutureMoney />
+          </ReportBoundary>
+        }
+      />
+      <Route
+        path="/comparison"
+        element={
+          <ReportBoundary>
+            <Comparison />
+          </ReportBoundary>
+        }
+      />
+      <Route
+        path="/comparison/:id"
+        element={
+          <ReportBoundary>
+            <Comparison />
           </ReportBoundary>
         }
       />

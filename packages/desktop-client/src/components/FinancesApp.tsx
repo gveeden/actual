@@ -29,6 +29,7 @@ import { BankSyncStatus } from './BankSyncStatus';
 import { CommandBar } from './CommandBar';
 import { ContextMenu } from './ContextMenu';
 import { EnableBankingCallback } from './EnableBankingCallback';
+import { TrueLayerCallback } from './TrueLayerCallback';
 import { FeatureErrorFallback } from './FeatureErrorFallback';
 import { GlobalKeys } from './GlobalKeys';
 import { MobileBankSyncAccountEditPage } from './mobile/banksync/MobileBankSyncAccountEditPage';
@@ -515,6 +516,11 @@ export function FinancesApp() {
                     <Route
                       path="/enablebanking/auth_callback"
                       element={<EnableBankingCallback />}
+                    />
+
+                    <Route
+                      path="/truelayer/auth_callback"
+                      element={<TrueLayerCallback />}
                     />
 
                     <Route

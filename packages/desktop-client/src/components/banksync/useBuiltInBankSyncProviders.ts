@@ -18,6 +18,7 @@ import { useGoCardlessStatus } from '#hooks/useGoCardlessStatus';
 import { usePluggyAiStatus } from '#hooks/usePluggyAiStatus';
 import { useSimpleFinStatus } from '#hooks/useSimpleFinStatus';
 import { useSyncServerStatus } from '#hooks/useSyncServerStatus';
+import { useTrueLayerStatus } from '#hooks/useTrueLayerStatus';
 import { pushModal } from '#modals/modalsSlice';
 import { addNotification } from '#notifications/notificationsSlice';
 import { useDispatch } from '#redux';
@@ -122,6 +123,18 @@ export function useBuiltInBankSyncProviders({
   const { configuredAkahu } = useAkahuStatus();
   const { configuredEnableBanking, isLoading: isEnableBankingLoading } =
     useEnableBankingStatus();
+  const { configuredTrueLayer, isLoading: loadingTrueLayerAccounts } =
+    useTrueLayerStatus();
+
+  const [isTrueLayerSetupComplete, setIsTrueLayerSetupComplete] = useState<
+    boolean | null
+  >(configuredTrueLayer);
+  const [prevConfiguredTrueLayer, setPrevConfiguredTrueLayer] =
+    useState(configuredTrueLayer);
+  if (configuredTrueLayer !== prevConfiguredTrueLayer) {
+    setPrevConfiguredTrueLayer(configuredTrueLayer);
+    setIsTrueLayerSetupComplete(configuredTrueLayer);
+  }
 
   const [isGoCardlessSetupComplete, setIsGoCardlessSetupComplete] = useState<
     boolean | null
@@ -653,12 +666,103 @@ export function useBuiltInBankSyncProviders({
     t,
   ]);
 
+  const onTrueLayerReset = useCallback(async () => {
+    try {
+      await send('preferences/save', {
+        id: 'truelayer-client-id',
+        value: undefined,
+      });
+      await send('preferences/save', {
+        id: 'truelayer-client-secret',
+        value: undefined,
+      });
+      await send('truelayer-disconnect', { connectionId: 'all' });
+      setIsTrueLayerSetupComplete(false);
+    } catch (error) {
+      dispatch(
+        addNotification({
+          notification: {
+            type: 'error',
+            title: t('Failed to reset TrueLayer'),
+            message: error instanceof Error ? error.message : String(error),
+          },
+        }),
+      );
+    }
+  }, [dispatch, t]);
+
+  const onConnectTrueLayer = useCallback(async () => {
+    if (!isTrueLayerSetupComplete) {
+      dispatch(
+        pushModal({
+          modal: {
+            name: 'truelayer-external-msg',
+            options: {},
+          },
+        }),
+      );
+      return;
+    }
+
+    try {
+      const results = await send('truelayer-accounts');
+      if (results && 'error' in results) {
+        if (results.error?.code === 'no-token') {
+          dispatch(
+            pushModal({
+              modal: {
+                name: 'truelayer-external-msg',
+                options: {},
+              },
+            }),
+          );
+          return;
+        }
+        throw new Error(results.error?.message || 'Failed to fetch accounts');
+      }
+
+      dispatch(
+        pushModal({
+          modal: {
+            name: 'select-linked-accounts',
+            options: {
+              externalAccounts: (Array.isArray(results) ? results : []).map(
+                account => ({
+                  account_id: account.account_id,
+                  name: account.name,
+                  official_name: account.official_name,
+                  mask: account.mask,
+                  institution: account.institution,
+                  balance: account.balance,
+                }),
+              ),
+              syncSource: 'trueLayer',
+              upgradingAccountId,
+            },
+          },
+        }),
+      );
+    } catch (error) {
+      dispatch(
+        addNotification({
+          notification: {
+            type: 'error',
+            title: t('Error when trying to contact TrueLayer'),
+            message: error instanceof Error ? error.message : String(error),
+            timeout: 5000,
+          },
+        }),
+      );
+    }
+  }, [dispatch, isTrueLayerSetupComplete, t, upgradingAccountId]);
+
   const configuredProviders = {
     goCardless: Boolean(isGoCardlessSetupComplete),
     simpleFin: Boolean(simpleFinStatus.configured),
     pluggyai: Boolean(pluggyAiStatus.configured),
     enableBanking: Boolean(isEnableBankingSetupComplete),
     akahu: Boolean(isAkahuSetupComplete),
+    trueLayer: Boolean(isTrueLayerSetupComplete),
   } satisfies Record<BankSyncProviders, boolean>;
 
   const providers = useMemo<BuiltInBankSyncProviderState[]>(() => {
@@ -751,6 +855,31 @@ export function useBuiltInBankSyncProviders({
       onReset: onEnableBankingReset,
     });
 
+    baseProviders.push({
+      id: 'trueLayer',
+      displayName: 'TrueLayer',
+      description: t(
+        'Link a UK or European bank account via TrueLayer to automatically download transactions.',
+      ),
+      isConfigured: configuredProviders.trueLayer,
+      credentialSource: 'global',
+      supportsPerBudgetFile: false,
+      canConfigure: true,
+      isLoading: loadingTrueLayerAccounts,
+      onConfigure: () => {
+        dispatch(
+          pushModal({
+            modal: {
+              name: 'truelayer-external-msg',
+              options: { onSuccess: onConnectTrueLayer },
+            },
+          }),
+        );
+      },
+      onLink: onConnectTrueLayer,
+      onReset: onTrueLayerReset,
+    });
+
     return baseProviders;
   }, [
     canConfigureProviders,
@@ -761,17 +890,21 @@ export function useBuiltInBankSyncProviders({
     configuredProviders.pluggyai,
     configuredProviders.simpleFin,
     configuredProviders.akahu,
+    configuredProviders.trueLayer,
+    dispatch,
     pluggyAiStatus,
     simpleFinStatus,
     syncServerStatus,
     isEnableBankingLoading,
     loadingSimpleFinAccounts,
     loadingAkahuAccounts,
+    loadingTrueLayerAccounts,
     onConnectAkahu,
     onConnectEnableBanking,
     onConnectGoCardless,
     onConnectPluggyAi,
     onConnectSimpleFin,
+    onConnectTrueLayer,
     onAkahuInit,
     onAkahuReset,
     onEnableBankingInit,
@@ -782,6 +915,7 @@ export function useBuiltInBankSyncProviders({
     onPluggyAiReset,
     onSimpleFinInit,
     onSimpleFinReset,
+    onTrueLayerReset,
     t,
   ]);
 
