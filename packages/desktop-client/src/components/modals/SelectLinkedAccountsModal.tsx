@@ -28,6 +28,7 @@ import type {
   SyncServerTrueLayerAccount,
 } from '@actual-app/core/types/models';
 import { format as formatDate, parseISO } from 'date-fns';
+import { send } from '@actual-app/core/platform/client/connection';
 
 import {
   useLinkAccountAkahuMutation,
@@ -49,7 +50,7 @@ import { AmountInput } from '#components/util/AmountInput';
 import { useAccounts } from '#hooks/useAccounts';
 import { useDateFormat } from '#hooks/useDateFormat';
 import { useFormat } from '#hooks/useFormat';
-import { closeModal } from '#modals/modalsSlice';
+import { closeModal, pushModal } from '#modals/modalsSlice';
 import { transactions } from '#queries';
 import { liveQuery } from '#queries/liveQuery';
 import { useDispatch } from '#redux';
@@ -129,10 +130,10 @@ export function isUnchangedSimpleFinLink({
   hasCustomStartingSettings: boolean;
 }): boolean {
   return (
-    syncSource === 'simpleFin' &&
+    (syncSource === 'simpleFin' || syncSource === 'trueLayer') &&
     !hasCustomStartingSettings &&
     localAccount != null &&
-    localAccount.account_sync_source === 'simpleFin' &&
+    localAccount.account_sync_source === syncSource &&
     localAccount.account_id === externalAccountId &&
     localAccount.bank_sync_status === 'ok'
   );
@@ -614,6 +615,43 @@ export function SelectLinkedAccountsModal({
                 add:
               </Trans>
             </Text>
+
+            {syncSource === 'trueLayer' && (
+              <Button
+                onPress={() => {
+                  state.close();
+                  dispatch(
+                    pushModal({
+                      modal: {
+                        name: 'truelayer-external-msg',
+                        options: {
+                          onSuccess: async () => {
+                            const results = await send('truelayer-accounts');
+                            if (Array.isArray(results)) {
+                              dispatch(
+                                pushModal({
+                                  modal: {
+                                    name: 'select-linked-accounts',
+                                    options: {
+                                      externalAccounts: results,
+                                      syncSource: 'trueLayer',
+                                      upgradingAccountId,
+                                    },
+                                  },
+                                }),
+                              );
+                            }
+                          },
+                        },
+                      },
+                    }),
+                  );
+                }}
+                style={{ marginBottom: 20, alignSelf: 'flex-start' }}
+              >
+                <Trans>Add another bank</Trans>
+              </Button>
+            )}
           </View>
 
           {isNarrowWidth ? (

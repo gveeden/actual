@@ -5,7 +5,6 @@ import { Button } from '@actual-app/components/button';
 import { Paragraph } from '@actual-app/components/paragraph';
 import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
-import { send } from '@actual-app/core/platform/client/connection';
 
 import { Modal, ModalCloseButton, ModalHeader } from '#components/common/Modal';
 import { useSyncedPref } from '#hooks/useSyncedPref';
@@ -68,18 +67,20 @@ export function TrueLayerExternalMsgModal({
     authUrl.searchParams.append('enable_reselection', 'true');
     authUrl.searchParams.append('enable_account_selection', 'true');
 
+    const startedAt = Date.now();
     window.open(authUrl.toString(), '_blank');
 
     // Clear any prior polling interval before starting a new one
     clearPollingInterval();
 
-    // Start polling for successful authentication
+    // Poll until the newly opened callback tab records completion
     intervalRef.current = setInterval(async () => {
       if (pollingInFlightRef.current) return;
       pollingInFlightRef.current = true;
       try {
-        const status = await send('truelayer-auth-status');
-        if (status === 'authenticated') {
+        const completedRaw = localStorage.getItem('truelayer_auth_completed');
+        const completedAt = completedRaw ? Number(completedRaw) : 0;
+        if (completedAt >= startedAt) {
           clearPollingInterval();
           onSuccess?.();
         }
@@ -88,7 +89,7 @@ export function TrueLayerExternalMsgModal({
       } finally {
         pollingInFlightRef.current = false;
       }
-    }, 2000);
+    }, 1000);
   };
 
   return (

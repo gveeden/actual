@@ -97,6 +97,7 @@ export function TrueLayerCallback() {
         console.log('[TrueLayer] Auth completion successful');
         setStatus('success');
         localStorage.removeItem('truelayer_auth_state');
+        localStorage.setItem('truelayer_auth_completed', String(Date.now()));
 
         // Auto-close if popup, else navigate back
         setTimeout(() => {

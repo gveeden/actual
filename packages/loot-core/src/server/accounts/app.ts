@@ -2102,13 +2102,7 @@ async function trueLayerAccounts(): Promise<
 > {
   try {
     const connections = await getConnections();
-    const allAccounts: SyncServerTrueLayerAccount[] = [];
-    const existingAccounts = await db.getAccounts();
-    const linkedTrueLayerAccountIds = new Set(
-      existingAccounts
-        .filter(a => a.account_sync_source === 'trueLayer')
-        .map(a => a.account_id),
-    );
+    const accountsById = new Map<string, SyncServerTrueLayerAccount>();
 
     for (const connectionId of connections) {
       try {
@@ -2129,33 +2123,33 @@ async function trueLayerAccounts(): Promise<
           }),
         ]);
 
-        const mappedAccounts: SyncServerTrueLayerAccount[] = accounts
-          .filter(a => !linkedTrueLayerAccountIds.has(`account:${a.account_id}`))
-          .map(a => ({
-            account_id: `account:${a.account_id}`,
+        for (const a of accounts) {
+          const accountId = `account:${a.account_id}`;
+          accountsById.set(accountId, {
+            account_id: accountId,
             name: a.display_name,
             official_name: a.display_name,
-            mask: a.account_number.number || '',
+            mask: a.account_number?.number || '',
             institution: {
               id: connectionId,
-              name: a.provider.provider_id,
+              name: a.provider?.provider_id || connectionId,
             },
-          }));
+          });
+        }
 
-        const mappedCards: SyncServerTrueLayerAccount[] = cards
-          .filter(c => !linkedTrueLayerAccountIds.has(`card:${c.account_id}`))
-          .map(c => ({
-            account_id: `card:${c.account_id}`,
+        for (const c of cards) {
+          const accountId = `card:${c.account_id}`;
+          accountsById.set(accountId, {
+            account_id: accountId,
             name: c.display_name,
             official_name: c.display_name,
-            mask: c.partial_card_number,
+            mask: c.partial_card_number || '',
             institution: {
               id: connectionId,
-              name: c.provider.provider_id,
+              name: c.provider?.provider_id || connectionId,
             },
-          }));
-
-        allAccounts.push(...mappedAccounts, ...mappedCards);
+          });
+        }
       } catch (err) {
         logger.error(
           `Unexpected error processing connection ${connectionId}:`,
@@ -2164,7 +2158,7 @@ async function trueLayerAccounts(): Promise<
       }
     }
 
-    return allAccounts;
+    return Array.from(accountsById.values());
   } catch (err) {
     if (err instanceof Error && err.message === 'No access token') {
       return { error: { message: 'No access token', code: 'no-token' } };
